@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: tests (scikit-learn + PyTorch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install (CPU-only PyTorch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: pytest -q -rs
+      - name: train on the full data set, all three candidates
+        run: |
+          creditrisk train --out artifacts
+          python - <<'PY'
+          import json
+          m = json.load(open("artifacts/metrics.json"))
+          models = {row["model"] for row in m["comparison"]}
+          assert models == {"logistic_regression", "gradient_boosting", "neural_network"}, models
+          assert m["out_of_time_test"]["auc"] > 0.75, m["out_of_time_test"]
+          print("chosen:", m["chosen"], m["out_of_time_test"])
+          PY
+          cat artifacts/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model-report
+          path: |
+            artifacts/report.md
+            artifacts/metrics.json
